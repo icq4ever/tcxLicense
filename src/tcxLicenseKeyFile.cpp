@@ -175,7 +175,7 @@ KeyFileError readKeyFile(const std::filesystem::path& path, const std::string& p
 
 KeyFileError writeKeyFile(const std::filesystem::path& path, const uint8_t seed[kSeedSize],
                           const std::string& password, const std::string& comment,
-                          const KdfParams& params) {
+                          const std::string& product, const KdfParams& params) {
     if (password.empty()) return KeyFileError::NeedPassword;
     const std::string line = encryptSeed(seed, password, params);
     if (line.empty()) return KeyFileError::WriteFailed;
@@ -188,6 +188,7 @@ KeyFileError writeKeyFile(const std::filesystem::path& path, const uint8_t seed[
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f) return KeyFileError::WriteFailed;
         if (!comment.empty()) f << "# " << comment << "\n";
+        if (!product.empty()) f << "# product: " << product << "\n";
         f << line << "\n";
         if (!f) return KeyFileError::WriteFailed;
     }
@@ -198,6 +199,33 @@ KeyFileError writeKeyFile(const std::filesystem::path& path, const uint8_t seed[
         return KeyFileError::WriteFailed;
     }
     return KeyFileError::None;
+}
+
+std::string readKeyFileProduct(const std::filesystem::path& path) {
+    std::string content;
+    if (!readAll(path, content)) return {};
+    const std::string tag = "# product:";
+    size_t pos = 0;
+    while (pos < content.size()) {
+        size_t nl = content.find('\n', pos);
+        std::string line = trim(content.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos));
+        if (line.compare(0, tag.size(), tag) == 0) {
+            std::string name = trim(line.substr(tag.size()));
+            return isValidProductName(name) ? name : std::string();
+        }
+        if (nl == std::string::npos) break;
+        pos = nl + 1;
+    }
+    return {};
+}
+
+bool isValidProductName(const std::string& name) {
+    if (name.empty() || name.size() > 64) return false;
+    for (char c : name) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        if (!(std::isalnum(u) || c == '.' || c == '_' || c == '-')) return false;
+    }
+    return true;
 }
 
 bool isEncryptedKeyFile(const std::filesystem::path& path) {

@@ -2,8 +2,8 @@
 // license-keygen - issue tcxLicense keys
 // =============================================================================
 //
-//   license-keygen keypair    --out <dir> [--name <app>] [--no-password]
-//   license-keygen issue      --key <app.key> --product <app> --machine <ID>
+//   license-keygen keypair    --out <dir> --name <product> [--no-password]
+//   license-keygen issue      --key <app.key> --machine <ID> [--product <name>]
 //                             [--licensee <who>] [--features a,b,c]
 //                             [--expires YYYY-MM-DD] [--note <text>] [--out <file>]
 //   license-keygen verify     --pub <hex | app.pub.hex> --license <file | key>
@@ -58,14 +58,17 @@ namespace {
 int usage() {
     std::cerr <<
         "usage:\n"
-        "  license-keygen keypair    --out <dir> [--name <app>] [--no-password]\n"
-        "  license-keygen issue      --key <app.key> --product <app> --machine <ID>\n"
+        "  license-keygen keypair    --out <dir> --name <product> [--no-password]\n"
+        "  license-keygen issue      --key <app.key> --machine <ID> [--product <name>]\n"
         "                            [--licensee <who>] [--features a,b,c]\n"
         "                            [--expires YYYY-MM-DD] [--note <text>] [--out <file>]\n"
         "  license-keygen verify     --pub <hex|app.pub.hex> --license <file|key>\n"
         "  license-keygen passwd     --key <app.key>\n"
         "  license-keygen pubkey     --key <app.key>\n"
         "  license-keygen machine-id --salt <app>\n"
+        "\n"
+        "--name is the product name: the app's setProduct() must use the same string.\n"
+        "issue reads it from the key file; --product is only for older key files.\n"
         "\n"
         "password: asked on the terminal, or TCXLICENSE_PASSWORD (and\n"
         "TCXLICENSE_NEW_PASSWORD for passwd).\n";
@@ -226,7 +229,12 @@ std::vector<std::string> splitCsv(const std::string& s) {
 
 int cmdKeypair(std::map<std::string, std::string>& a) {
     if (!a.count("out")) return usage();
-    const std::string name = a.count("name") ? a["name"] : "app";
+    if (!a.count("name")) return usage();
+    const std::string name = a["name"];
+    if (!isValidProductName(name)) {
+        std::cerr << "--name: 1-64 characters of A-Z a-z 0-9 . _ -\n";
+        return 1;
+    }
     const bool plain = a.count("no-password") > 0;
     const fs::path dir = a["out"];
     std::error_code ec;
@@ -253,12 +261,13 @@ int cmdKeypair(std::map<std::string, std::string>& a) {
     bool ok;
     if (plain) {
         ok = writeFile(privPath, "# tcxLicense PRIVATE key for '" + name +
-                       "' (NOT encrypted). Do not ship, do not commit.\n" +
+                       "' (NOT encrypted). Do not ship, do not commit.\n"
+                       "# product: " + name + "\n" +
                        toHex(seed, sizeof(seed)) + "\n");
     } else {
         ok = writeKeyFile(privPath, seed, password,
-                          "tcxLicense private key for '" + name + "' (encrypted). Do not ship.")
-             == KeyFileError::None;
+                          "tcxLicense private key for '" + name + "' (encrypted). Do not ship.",
+                          name) == KeyFileError::None;
     }
     wipe(seed, sizeof(seed));
     ok = ok && writeFile(pubPath,
@@ -268,15 +277,34 @@ int cmdKeypair(std::map<std::string, std::string>& a) {
     std::cout << "private key: " << privPath.string() << (plain ? "  (NOT encrypted)" : "") << "\n"
               << "public key:  " << pubPath.string() << "\n\n"
               << "in the app:\n"
+              << "  license.setProduct(\"" << name << "\");\n"
               << "  license.setPublicKey(\"" << pubHex << "\");\n";
     return 0;
 }
 
 int cmdIssue(std::map<std::string, std::string>& a) {
-    if (!a.count("key") || !a.count("product") || !a.count("machine")) return usage();
+    if (!a.count("key") || !a.count("machine")) return usage();
+
+    // The product comes from the key file; --product only for older files.
+    const std::string fromFile = readKeyFileProduct(a["key"]);
+    std::string product = fromFile;
+    if (a.count("product")) {
+        if (!fromFile.empty() && a["product"] != fromFile) {
+            std::cerr << "--product '" << a["product"] << "' does not match the key file's product '"
+                      << fromFile << "'.\nThe app checks setProduct(\"" << fromFile
+                      << "\"): leave --product out.\n";
+            return 1;
+        }
+        product = a["product"];
+    }
+    if (product.empty()) {
+        std::cerr << "the key file has no product name: add --product <name> "
+                     "(the string the app passes to setProduct)\n";
+        return 1;
+    }
 
     LicenseInfo info;
-    info.product     = a["product"];
+    info.product     = product;
     info.licensee    = a.count("licensee") ? a["licensee"] : "";
     info.bindingType = "machine";
     info.bindingId   = a["machine"];
@@ -297,6 +325,7 @@ int cmdIssue(std::map<std::string, std::string>& a) {
 
     uint8_t seed[kSeedSize];
     if (!loadSeed(a["key"], seed)) return 1;
+    std::cerr << "product: " << info.product << "\n";
 
     const std::string key = issueKey(info, seed);
 
@@ -359,8 +388,10 @@ int cmdPasswd(std::map<std::string, std::string>& a) {
     if (fn.size() > plainExt.size() && fn.compare(fn.size() - plainExt.size(), plainExt.size(), plainExt) == 0)
         out = path.parent_path() / (fn.substr(0, fn.size() - plainExt.size()) + ".key");
 
+    const std::string product = readKeyFileProduct(path);
     const KeyFileError e = writeKeyFile(out, seed, password,
-        "tcxLicense private key (encrypted). Do not ship.");
+        "tcxLicense private key" + (product.empty() ? std::string() : " for '" + product + "'") +
+        " (encrypted). Do not ship.", product);
     wipe(seed, sizeof(seed));
     if (e != KeyFileError::None) { std::cerr << toString(e) << "\n"; return 1; }
 

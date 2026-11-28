@@ -50,12 +50,20 @@ std::string encryptSeed(const uint8_t seed[kSeedSize], const std::string& passwo
 KeyFileError decryptSeed(const std::string& text, const std::string& password,
                          uint8_t seed[kSeedSize], bool* encrypted = nullptr);
 
-// File helpers. writeKeyFile() puts `comment` (one line, no '#') on top.
+// File helpers. writeKeyFile() puts `comment` (one line, no '#') on top and,
+// when `product` is set, a "# product: <name>" line that issuing tools use
+// as the default product (it is a label for the issuer, not authenticated).
 KeyFileError readKeyFile(const std::filesystem::path& path, const std::string& password,
                          uint8_t seed[kSeedSize], bool* encrypted = nullptr);
 KeyFileError writeKeyFile(const std::filesystem::path& path, const uint8_t seed[kSeedSize],
                           const std::string& password, const std::string& comment,
-                          const KdfParams& params = {});
+                          const std::string& product = {}, const KdfParams& params = {});
+
+// The "# product: <name>" line of a key file, or "".
+std::string readKeyFileProduct(const std::filesystem::path& path);
+
+// Product names: 1-64 characters of [A-Za-z0-9._-].
+bool isValidProductName(const std::string& name);
 
 // True if the file holds an encrypted key (so a password must be asked for).
 bool isEncryptedKeyFile(const std::filesystem::path& path);

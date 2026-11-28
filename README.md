@@ -36,6 +36,16 @@ Build the tool in `tools/license-keygen/` (`trusscli update && trusscli build`),
 license-keygen keypair --out ~/keys/myApp --name myApp
 ```
 
+`--name` is the **product name**, chosen once: the app passes the same string to
+`setProduct()`, and it is mixed into every customer's machine ID, so changing it later
+breaks existing licenses. It is stored in the key file (`# product: myApp`), and the
+tool prints the two lines to paste into the app:
+
+```cpp
+license.setProduct("myApp");
+license.setPublicKey("9f2c...");
+```
+
 - `myApp.key`: **the private key, encrypted with a password you choose** (asked twice,
   12+ characters). Never ship it. Anyone who has it and its password can issue licenses
   for your app. Back up both the file and the password: lose either and you cannot
@@ -107,9 +117,15 @@ the app.
 ## 3. Issue a license
 
 ```
-license-keygen issue --key ~/keys/myApp/myApp.key --product myApp \
+license-keygen issue --key ~/keys/myApp/myApp.key \
     --machine 1B15-145F-865F-2F47-7E43-650E --licensee "studio42" \
     --features export,pro --expires 2027-12-31 --out license.lic
+```
+
+The product comes from the key file. `--product` is only needed for a key file made
+before product names were stored, and is refused if it differs from the stored name.
+
+```
 
 license-keygen verify --pub ~/keys/myApp/myApp.pub.hex --license license.lic
 license-keygen machine-id --salt myApp      # this computer's ID, for testing
