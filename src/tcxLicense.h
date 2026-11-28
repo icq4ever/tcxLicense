@@ -41,6 +41,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "tcxLicenseCrypto.h"
 #include "tcxLicenseKey.h"
@@ -159,25 +160,52 @@ public:
 
     // ---- loading -------------------------------------------------------------
 
-    // Tries getUserDataPath("license.lic"), then getDataPath("license.lic").
+    // Checks getUserDataPath("license.lic") and getDataPath("license.lic"),
+    // in that order, and uses the first one that is valid. So an expired or
+    // wrong file in the user folder does not hide a good one shipped in the
+    // data folder (or the other way round).
+    // When neither is valid, the status is the user folder file's (if it
+    // exists), else the data folder file's, else Missing.
     LicenseStatus load() {
-        const std::filesystem::path user = tc::getUserDataPath(kDefaultFileName);
-        std::error_code ec;
-        if (std::filesystem::exists(user, ec)) return loadFile(user);
-        return loadFile(tc::getDataPath(kDefaultFileName));
+        return loadFirstValid({tc::getUserDataPath(kDefaultFileName),
+                               tc::getDataPath(kDefaultFileName)});
     }
 
-    LicenseStatus loadFile(const std::filesystem::path& path) {
+    // Same, with your own list of locations (first valid one wins).
+    LicenseStatus loadFirstValid(const std::vector<std::filesystem::path>& paths) {
         startClock();
-        std::ifstream f(path, std::ios::binary);
-        if (!f) {
-            setResult(LicenseStatus::Missing, {});
-            return status_;
+        bool haveFallback = false;
+        LicenseStatus fallbackStatus = LicenseStatus::Missing;
+        LicenseInfo fallbackInfo;
+        std::filesystem::path fallbackPath;
+
+        for (const auto& p : paths) {
+            std::string text;
+            if (!readFile(p, text)) continue;   // not there: try the next one
+            LicenseInfo info;
+            const LicenseStatus s = evaluate(text, info);
+            if (s == LicenseStatus::Valid) {
+                path_ = p;
+                setResult(s, info);
+                return status_;
+            }
+            tc::logNotice("tcxLicense") << p.string() << ": " << toString(s);
+            if (!haveFallback) {
+                haveFallback = true;
+                fallbackStatus = s;
+                fallbackInfo = info;
+                fallbackPath = p;
+            }
         }
-        std::stringstream ss;
-        ss << f.rdbuf();
-        path_ = path;
-        return loadKey(ss.str());
+        path_ = fallbackPath;
+        setResult(fallbackStatus, fallbackInfo);
+        tc::logWarning("tcxLicense") << toString(status_);
+        return status_;
+    }
+
+    // One file only.
+    LicenseStatus loadFile(const std::filesystem::path& path) {
+        return loadFirstValid({path});
     }
 
     LicenseStatus loadKey(const std::string& keyText) {
@@ -311,6 +339,17 @@ public:
 
 private:
     std::string salt() const { return salt_.empty() ? product_ : salt_; }
+
+    static bool readFile(const std::filesystem::path& path, std::string& out) {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(path, ec)) return false;
+        std::ifstream f(path, std::ios::binary);
+        if (!f) return false;
+        std::stringstream ss;
+        ss << f.rdbuf();
+        out = ss.str();
+        return true;
+    }
 
     static bool expired(const LicenseInfo& info) {
         return !info.expires.empty() && license::todayUtc() > info.expires;

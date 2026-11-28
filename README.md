@@ -119,7 +119,7 @@ void tcApp::setup() {
     license.setProduct("myApp");                 // the product of the key pair
     license.setPublicKey("9f2c...64 hex...");
     license.setGracePeriod(5 * 60);              // seconds (default 300)
-    license.load();   // getUserDataPath("license.lic"), then getDataPath("license.lic")
+    license.load();   // first valid of: user data folder, data folder (see below)
 }
 
 void tcApp::update() { license.update(); }
@@ -143,6 +143,19 @@ void tcApp::draw() {
 
 What happens after `Locked` beyond the overlay (stop output, watermark, quit) is up to
 the app.
+
+### Where the license is read from
+
+`load()` checks two files and uses **the first one that is valid**:
+
+1. `getUserDataPath("license.lic")`: where `install()` saves a pasted key
+   (Windows `%LOCALAPPDATA%\<app>\license.lic`, macOS `~/Library/Application Support/<id>/`)
+2. `getDataPath("license.lic")`: `data/` next to the app, for a license shipped with an installer
+
+An expired or wrong file in one place does not hide a valid one in the other. If neither
+is valid, the reported status is the user-folder file's when it exists, otherwise the
+data-folder file's, otherwise `Missing`. A missing folder or file is not an error.
+Other locations: `loadFirstValid({path1, path2, ...})`, or `loadFile(path)` for one file.
 
 ## 3. Issue a license
 
