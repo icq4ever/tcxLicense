@@ -2,28 +2,52 @@
 // license-keygen - issue tcxLicense keys
 // =============================================================================
 //
-//   license-keygen keypair  --out <dir> [--name <app>]
-//   license-keygen issue    --key <app.priv.hex> --product <app> --machine <ID>
-//                           [--licensee <who>] [--features a,b,c]
-//                           [--expires YYYY-MM-DD] [--note <text>] [--out <file>]
-//   license-keygen verify   --pub <hex | app.pub.hex> --license <file | key>
+//   license-keygen keypair    --out <dir> [--name <app>] [--no-password]
+//   license-keygen issue      --key <app.key> --product <app> --machine <ID>
+//                             [--licensee <who>] [--features a,b,c]
+//                             [--expires YYYY-MM-DD] [--note <text>] [--out <file>]
+//   license-keygen verify     --pub <hex | app.pub.hex> --license <file | key>
+//   license-keygen passwd     --key <app.key>     set or change the password
+//   license-keygen pubkey     --key <app.key>     print the public key
 //   license-keygen machine-id --salt <app>
 //
-// The private key file never ships with the app. Keep it (and a backup) off
-// any repository: anyone who has it can issue licenses for that app.
+// Private keys are stored encrypted with a password (Argon2id +
+// XChaCha20-Poly1305, see tcxLicenseKeyFile.h). The password is asked for on
+// the terminal, or read from the TCXLICENSE_PASSWORD environment variable
+// (for scripts). passwd reads it from TCXLICENSE_NEW_PASSWORD.
+//
+// The private key never ships with the app. Anyone who has it (and its
+// password) can issue licenses for that app.
 // =============================================================================
 
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <conio.h>
+#else
+#include <termios.h>
+#include <unistd.h>
+#endif
+
 #include "tcxLicenseCrypto.h"
 #include "tcxLicenseKey.h"
+#include "tcxLicenseKeyFile.h"
 #include "tcxLicenseMachineId.h"
 
 namespace fs = std::filesystem;
@@ -34,24 +58,138 @@ namespace {
 int usage() {
     std::cerr <<
         "usage:\n"
-        "  license-keygen keypair    --out <dir> [--name <app>]\n"
-        "  license-keygen issue      --key <app.priv.hex> --product <app> --machine <ID>\n"
+        "  license-keygen keypair    --out <dir> [--name <app>] [--no-password]\n"
+        "  license-keygen issue      --key <app.key> --product <app> --machine <ID>\n"
         "                            [--licensee <who>] [--features a,b,c]\n"
         "                            [--expires YYYY-MM-DD] [--note <text>] [--out <file>]\n"
         "  license-keygen verify     --pub <hex|app.pub.hex> --license <file|key>\n"
-        "  license-keygen machine-id --salt <app>\n";
+        "  license-keygen passwd     --key <app.key>\n"
+        "  license-keygen pubkey     --key <app.key>\n"
+        "  license-keygen machine-id --salt <app>\n"
+        "\n"
+        "password: asked on the terminal, or TCXLICENSE_PASSWORD (and\n"
+        "TCXLICENSE_NEW_PASSWORD for passwd).\n";
     return 2;
 }
 
-std::map<std::string, std::string> parseArgs(int argc, char** argv, int from) {
-    std::map<std::string, std::string> m;
+const std::set<std::string> kFlags = {"no-password"};
+
+bool parseArgs(int argc, char** argv, int from, std::map<std::string, std::string>& m) {
     for (int i = from; i < argc; ++i) {
         std::string a = argv[i];
-        if (a.rfind("--", 0) == 0 && i + 1 < argc) m[a.substr(2)] = argv[++i];
-        else m["?"] = a;   // stray argument
+        if (a.rfind("--", 0) != 0) return false;
+        a = a.substr(2);
+        if (kFlags.count(a)) { m[a] = "1"; continue; }
+        if (i + 1 >= argc) return false;
+        m[a] = argv[++i];
     }
-    return m;
+    return true;
 }
+
+// ---------------------------------------------------------------------------
+// password input
+// ---------------------------------------------------------------------------
+
+// True when stdin is an interactive console (not a pipe, file or /dev/null).
+bool stdinIsConsole() {
+#if defined(_WIN32)
+    DWORD mode = 0;
+    return GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &mode) != 0;
+#else
+    return isatty(STDIN_FILENO) != 0;
+#endif
+}
+
+std::string readHidden(const std::string& prompt) {
+    std::cerr << prompt << std::flush;
+    std::string s;
+    if (!stdinIsConsole()) {
+        // Piped / redirected / non-interactive shell: never wait on a keyboard.
+        // Read one line from stdin (empty at EOF) and let the caller reject "".
+        std::getline(std::cin, s);
+        if (!s.empty() && s.back() == '\r') s.pop_back();
+        std::cerr << "\n";
+        return s;
+    }
+#if defined(_WIN32)
+    for (;;) {
+        int c = _getch();
+        if (c == '\r' || c == '\n' || c == EOF) break;
+        if (c == 3) { std::cerr << "\n"; std::exit(130); }      // Ctrl+C
+        if (c == '\b') { if (!s.empty()) s.pop_back(); continue; }
+        if (c == 0 || c == 0xE0) { _getch(); continue; }        // arrow keys etc.
+        s.push_back(static_cast<char>(c));
+    }
+#else
+    termios old{};
+    const bool tty = tcgetattr(STDIN_FILENO, &old) == 0;
+    if (tty) {
+        termios noecho = old;
+        noecho.c_lflag &= ~static_cast<tcflag_t>(ECHO);
+        tcsetattr(STDIN_FILENO, TCSANOW, &noecho);
+    }
+    std::getline(std::cin, s);
+    if (tty) tcsetattr(STDIN_FILENO, TCSANOW, &old);
+#endif
+    std::cerr << "\n";
+    return s;
+}
+
+std::string envOr(const char* name) {
+#if defined(_WIN32)
+    char* v = nullptr;
+    size_t n = 0;
+    if (_dupenv_s(&v, &n, name) != 0 || !v) return {};
+    std::string s(v);
+    std::free(v);
+    return s;
+#else
+    const char* v = std::getenv(name);
+    return v ? std::string(v) : std::string();
+#endif
+}
+
+// Existing password: env var or one prompt.
+std::string askPassword(const std::string& what) {
+    std::string env = envOr("TCXLICENSE_PASSWORD");
+    if (!env.empty()) return env;
+    std::string p = readHidden("password for " + what + ": ");
+    if (p.empty()) std::cerr << "no password given (set TCXLICENSE_PASSWORD when not on a terminal)\n";
+    return p;
+}
+
+// New password: env var, or prompt twice. "" on mismatch / too short.
+std::string askNewPassword(const char* envName) {
+    std::string env = envOr(envName);
+    if (!env.empty()) return env;
+    std::string a = readHidden("new password (12+ characters): ");
+    if (a.size() < 12) { std::cerr << "too short\n"; return {}; }
+    std::string b = readHidden("repeat: ");
+    if (a != b) { std::cerr << "passwords do not match\n"; return {}; }
+    return a;
+}
+
+// Reads a private key, asking for the password only if the file needs one.
+bool loadSeed(const std::string& path, uint8_t seed[kSeedSize], bool warnPlain = true) {
+    bool encrypted = false;
+    KeyFileError e = readKeyFile(path, "", seed, &encrypted);
+    if (e == KeyFileError::NeedPassword) {
+        e = readKeyFile(path, askPassword(fs::path(path).filename().string()), seed, &encrypted);
+    }
+    if (e != KeyFileError::None) {
+        std::cerr << path << ": " << toString(e) << "\n";
+        return false;
+    }
+    if (!encrypted && warnPlain) {
+        std::cerr << "warning: " << path << " is not password-protected. "
+                  << "Run 'license-keygen passwd --key " << path << "'.\n";
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
 
 // File contents without '#' comment lines, or the argument itself if it is
 // not a file.
@@ -82,75 +220,83 @@ std::vector<std::string> splitCsv(const std::string& s) {
     return out;
 }
 
+// ---------------------------------------------------------------------------
+// commands
+// ---------------------------------------------------------------------------
+
 int cmdKeypair(std::map<std::string, std::string>& a) {
     if (!a.count("out")) return usage();
     const std::string name = a.count("name") ? a["name"] : "app";
+    const bool plain = a.count("no-password") > 0;
     const fs::path dir = a["out"];
     std::error_code ec;
     fs::create_directories(dir, ec);
 
-    const fs::path privPath = dir / (name + ".priv.hex");
+    const fs::path privPath = dir / (name + (plain ? ".priv.hex" : ".key"));
     const fs::path pubPath  = dir / (name + ".pub.hex");
-    if (fs::exists(privPath, ec)) {
-        std::cerr << "refusing to overwrite " << privPath.string()
-                  << " (licenses issued with it would stop working)\n";
+    if (fs::exists(privPath, ec) || fs::exists(pubPath, ec)) {
+        std::cerr << "refusing to overwrite keys in " << dir.string()
+                  << " (licenses issued with them would stop working)\n";
         return 1;
+    }
+
+    std::string password;
+    if (!plain) {
+        password = askNewPassword("TCXLICENSE_PASSWORD");
+        if (password.empty()) return 1;
     }
 
     uint8_t seed[kSeedSize], pub[kPublicKeySize];
     if (!generateKeyPair(seed, pub)) { std::cerr << "no random source\n"; return 1; }
+    const std::string pubHex = toHex(pub, sizeof(pub));
 
-    const std::string seedHex = toHex(seed, sizeof(seed));
-    const std::string pubHex  = toHex(pub, sizeof(pub));
+    bool ok;
+    if (plain) {
+        ok = writeFile(privPath, "# tcxLicense PRIVATE key for '" + name +
+                       "' (NOT encrypted). Do not ship, do not commit.\n" +
+                       toHex(seed, sizeof(seed)) + "\n");
+    } else {
+        ok = writeKeyFile(privPath, seed, password,
+                          "tcxLicense private key for '" + name + "' (encrypted). Do not ship.")
+             == KeyFileError::None;
+    }
     wipe(seed, sizeof(seed));
-
-    bool ok = writeFile(privPath,
-        "# tcxLicense PRIVATE key for '" + name + "'. Do not ship, do not commit.\n" + seedHex + "\n");
     ok = ok && writeFile(pubPath,
         "# tcxLicense public key for '" + name + "'. Goes into the app.\n" + pubHex + "\n");
     if (!ok) { std::cerr << "could not write key files in " << dir.string() << "\n"; return 1; }
 
-    std::cout << "private key: " << privPath.string() << "\n"
+    std::cout << "private key: " << privPath.string() << (plain ? "  (NOT encrypted)" : "") << "\n"
               << "public key:  " << pubPath.string() << "\n\n"
               << "in the app:\n"
               << "  license.setPublicKey(\"" << pubHex << "\");\n";
     return 0;
 }
 
-bool loadSeed(const std::string& arg, uint8_t seed[kSeedSize]) {
-    Bytes b;
-    if (!fromHex(readArgOrFile(arg), b) || b.size() != kSeedSize) return false;
-    std::copy(b.begin(), b.end(), seed);
-    wipe(b.data(), b.size());
-    return true;
-}
-
 int cmdIssue(std::map<std::string, std::string>& a) {
     if (!a.count("key") || !a.count("product") || !a.count("machine")) return usage();
 
-    uint8_t seed[kSeedSize];
-    if (!loadSeed(a["key"], seed)) { std::cerr << "--key: not a 32-byte private key\n"; return 1; }
-
     LicenseInfo info;
-    info.product   = a["product"];
-    info.licensee  = a.count("licensee") ? a["licensee"] : "";
+    info.product     = a["product"];
+    info.licensee    = a.count("licensee") ? a["licensee"] : "";
     info.bindingType = "machine";
-    info.bindingId = a["machine"];
+    info.bindingId   = a["machine"];
     if (a.count("features")) info.features = splitCsv(a["features"]);
-    info.issued    = todayUtc();
-    info.expires   = a.count("expires") ? a["expires"] : "";
-    info.note      = a.count("note") ? a["note"] : "";
+    info.issued      = todayUtc();
+    info.expires     = a.count("expires") ? a["expires"] : "";
+    info.note        = a.count("note") ? a["note"] : "";
 
+    // Check the input before asking for a password.
     if (normalizeId(info.bindingId).size() != 24) {
         std::cerr << "--machine: expected a machine ID like A3F9-1C22-0B7E-9D41-55C0-E2A8\n";
-        wipe(seed, sizeof(seed));
         return 1;
     }
     if (!info.expires.empty() && !isDate(info.expires)) {
         std::cerr << "--expires: expected YYYY-MM-DD\n";
-        wipe(seed, sizeof(seed));
         return 1;
     }
+
+    uint8_t seed[kSeedSize];
+    if (!loadSeed(a["key"], seed)) return 1;
 
     const std::string key = issueKey(info, seed);
 
@@ -196,6 +342,48 @@ int cmdVerify(std::map<std::string, std::string>& a) {
     return 0;
 }
 
+int cmdPasswd(std::map<std::string, std::string>& a) {
+    if (!a.count("key")) return usage();
+    const fs::path path = a["key"];
+
+    uint8_t seed[kSeedSize];
+    if (!loadSeed(path.string(), seed, false)) return 1;
+
+    const std::string password = askNewPassword("TCXLICENSE_NEW_PASSWORD");
+    if (password.empty()) { wipe(seed, sizeof(seed)); return 1; }
+
+    // A plain "app.priv.hex" becomes "app.key"; an encrypted file is rewritten in place.
+    fs::path out = path;
+    const std::string fn = path.filename().string();
+    const std::string plainExt = ".priv.hex";
+    if (fn.size() > plainExt.size() && fn.compare(fn.size() - plainExt.size(), plainExt.size(), plainExt) == 0)
+        out = path.parent_path() / (fn.substr(0, fn.size() - plainExt.size()) + ".key");
+
+    const KeyFileError e = writeKeyFile(out, seed, password,
+        "tcxLicense private key (encrypted). Do not ship.");
+    wipe(seed, sizeof(seed));
+    if (e != KeyFileError::None) { std::cerr << toString(e) << "\n"; return 1; }
+
+    std::cout << "wrote " << out.string() << "\n";
+    if (out != path) {
+        std::error_code ec;
+        fs::remove(path, ec);
+        std::cout << (ec ? "could not delete the unencrypted " : "deleted the unencrypted ")
+                  << path.string() << "\n";
+    }
+    return 0;
+}
+
+int cmdPubkey(std::map<std::string, std::string>& a) {
+    if (!a.count("key")) return usage();
+    uint8_t seed[kSeedSize], pub[kPublicKeySize];
+    if (!loadSeed(a["key"], seed)) return 1;
+    publicKeyFromSeed(seed, pub);
+    wipe(seed, sizeof(seed));
+    std::cout << toHex(pub, sizeof(pub)) << "\n";
+    return 0;
+}
+
 int cmdMachineId(std::map<std::string, std::string>& a) {
     if (!a.count("salt")) return usage();
     const std::string id = computeMachineId(a["salt"]);
@@ -212,12 +400,14 @@ int cmdMachineId(std::map<std::string, std::string>& a) {
 int main(int argc, char** argv) {
     if (argc < 2) return usage();
     const std::string cmd = argv[1];
-    auto args = parseArgs(argc, argv, 2);
-    if (args.count("?")) return usage();
+    std::map<std::string, std::string> args;
+    if (!parseArgs(argc, argv, 2, args)) return usage();
 
     if (cmd == "keypair")    return cmdKeypair(args);
     if (cmd == "issue")      return cmdIssue(args);
     if (cmd == "verify")     return cmdVerify(args);
+    if (cmd == "passwd")     return cmdPasswd(args);
+    if (cmd == "pubkey")     return cmdPubkey(args);
     if (cmd == "machine-id") return cmdMachineId(args);
     return usage();
 }

@@ -34,6 +34,11 @@ inline std::string toHex(const Bytes& b) { return toHex(b.data(), b.size()); }
 // Returns false on any other character or an odd digit count.
 bool fromHex(const std::string& text, Bytes& out);
 
+// Standard base64 with '=' padding. Decoding is strict: any character
+// outside the alphabet (including whitespace) fails.
+std::string toBase64(const uint8_t* data, size_t size);
+bool fromBase64(const std::string& text, Bytes& out);
+
 // Fills `out` from the OS cryptographic random source.
 // Returns false if the source is unavailable (out is zeroed then).
 bool randomBytes(uint8_t* out, size_t size);

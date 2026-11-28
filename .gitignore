@@ -12,6 +12,7 @@ compile_commands.json
 
 # Signing keys: a private key must never be committed.
 # example-license/keys/ is the only exception: public test material.
+*.key
 *.priv.hex
 *.pub.hex
 keys/

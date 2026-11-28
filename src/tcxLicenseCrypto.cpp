@@ -58,6 +58,51 @@ bool fromHex(const std::string& text, Bytes& out) {
     return true;
 }
 
+namespace {
+const char* kB64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+}
+
+std::string toBase64(const uint8_t* d, size_t n) {
+    std::string out;
+    out.reserve((n + 2) / 3 * 4);
+    for (size_t i = 0; i < n; i += 3) {
+        uint32_t v = static_cast<uint32_t>(d[i]) << 16;
+        if (i + 1 < n) v |= static_cast<uint32_t>(d[i + 1]) << 8;
+        if (i + 2 < n) v |= d[i + 2];
+        out += kB64[(v >> 18) & 63];
+        out += kB64[(v >> 12) & 63];
+        out += (i + 1 < n) ? kB64[(v >> 6) & 63] : '=';
+        out += (i + 2 < n) ? kB64[v & 63] : '=';
+    }
+    return out;
+}
+
+bool fromBase64(const std::string& s, Bytes& out) {
+    out.clear();
+    uint32_t buf = 0;
+    int bits = 0;
+    size_t pad = 0;
+    for (char c : s) {
+        int v;
+        if (c >= 'A' && c <= 'Z')      v = c - 'A';
+        else if (c >= 'a' && c <= 'z') v = c - 'a' + 26;
+        else if (c >= '0' && c <= '9') v = c - '0' + 52;
+        else if (c == '+')             v = 62;
+        else if (c == '/')             v = 63;
+        else if (c == '=')             { ++pad; continue; }
+        else { out.clear(); return false; }
+        if (pad) { out.clear(); return false; }   // data after padding
+        buf = (buf << 6) | static_cast<uint32_t>(v);
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out.push_back(static_cast<uint8_t>((buf >> bits) & 0xFF));
+        }
+    }
+    if (pad > 2) { out.clear(); return false; }
+    return true;
+}
+
 bool randomBytes(uint8_t* out, size_t size) {
 #if defined(_WIN32)
     NTSTATUS st = BCryptGenRandom(nullptr, out, static_cast<ULONG>(size),

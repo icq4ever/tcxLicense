@@ -36,12 +36,35 @@ Build the tool in `tools/license-keygen/` (`trusscli update && trusscli build`),
 license-keygen keypair --out ~/keys/myApp --name myApp
 ```
 
-- `myApp.priv.hex`: **the private key. Never ship it or commit it.** Anyone who has it
-  can issue licenses for your app. Back it up: lose it and you cannot issue keys
-  that existing builds accept.
+- `myApp.key`: **the private key, encrypted with a password you choose** (asked twice,
+  12+ characters). Never ship it. Anyone who has it and its password can issue licenses
+  for your app. Back up both the file and the password: lose either and you cannot
+  issue keys that existing builds accept.
 - `myApp.pub.hex`: goes into the app (the tool prints the `setPublicKey(...)` line).
 
-Use one key pair per app. Do not reuse `example-license/keys/`: that pair is public.
+Use one key pair per app. Do not reuse `example-license/keys/`: that pair is public
+(and stored unencrypted on purpose, so the example runs without a password).
+
+### Private key file
+
+```
+# tcxLicense private key for 'myApp' (encrypted). Do not ship.
+TCXK1.65536.3.<base64 salt | nonce | mac | key>
+```
+
+Argon2id (64 MiB, 3 passes) derives a key from the password; XChaCha20-Poly1305
+encrypts the 32-byte Ed25519 seed and authenticates the `TCXK1.65536.3` header. The plain
+key only ever exists in memory. Unlocking takes about half a second on purpose.
+
+| Command | |
+|---|---|
+| `license-keygen passwd --key myApp.key` | change the password |
+| `license-keygen passwd --key old.priv.hex` | encrypt an unencrypted key (writes `old.key`, deletes the plain file) |
+| `license-keygen pubkey --key myApp.key` | print the public key again |
+
+The tool asks for the password on the terminal. Scripts set `TCXLICENSE_PASSWORD`
+(and `TCXLICENSE_NEW_PASSWORD` for `passwd`); without a terminal and without the
+variable, it fails instead of waiting. In code: `src/tcxLicenseKeyFile.h`.
 
 ## 2. Use it in the app
 
@@ -84,7 +107,7 @@ the app.
 ## 3. Issue a license
 
 ```
-license-keygen issue --key ~/keys/myApp/myApp.priv.hex --product myApp \
+license-keygen issue --key ~/keys/myApp/myApp.key --product myApp \
     --machine 1B15-145F-865F-2F47-7E43-650E --licensee "studio42" \
     --features export,pro --expires 2027-12-31 --out license.lic
 
@@ -124,6 +147,7 @@ one `if`, and tie some app data to them.
 ```
 src/tcxLicense.h            License, Binding, MachineBinding (header-only)
 src/tcxLicenseKey.*         payload, issueKey(), readKey()
+src/tcxLicenseKeyFile.*     password-encrypted private key files
 src/tcxLicenseCrypto.*      Monocypher wrapper (Ed25519, BLAKE2b, OS random)
 src/tcxLicenseMachineId.*   per-platform machine ID
 tools/license-keygen/       issuer CLI
