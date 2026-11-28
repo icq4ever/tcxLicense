@@ -72,6 +72,10 @@ license.setProduct("myApp");
 license.setPublicKey("9f2c...");
 ```
 
+`setPublicKey()` takes the 64 hex characters themselves (the second line of
+`myApp.pub.hex`), not the path to the file. Lost the output? `license-keygen pubkey
+--key myApp.key` prints it again, or copy the line from `myApp.pub.hex`.
+
 - `myApp.key`: **the private key, encrypted with a password you choose** (asked twice,
   12+ characters). Never ship it. Anyone who has it and its password can issue licenses
   for your app. Back up both the file and the password: lose either and you cannot
@@ -159,6 +163,21 @@ license-keygen machine-id --product myApp   # this computer's ID for myApp, for 
 
 The customer either places `license.lic` in the app's user data folder or pastes the
 key into a field that calls `install()`.
+
+## license-keygen reference
+
+| Command | Does |
+|---|---|
+| `keypair --out <dir> --name <name> [--product <product>] [--no-password]` | New key pair: `<name>.key` (encrypted) + `<name>.pub.hex`. Product = `--name` unless `--product`. Refuses to overwrite existing keys. Prints the `setProduct` / `setPublicKey` lines. |
+| `issue --key <app.key> --machine <ID> [--licensee <who>] [--features a,b] [--expires YYYY-MM-DD] [--note <text>] [--out <file>]` | Signs a license. Product from the key file. Without `--out`, prints the key. `--out` overwrites an existing file. |
+| `verify --pub <hex \| app.pub.hex> --license <file \| key>` | Checks the signature and prints the contents. |
+| `passwd --key <app.key>` | Changes the password; on a plain `*.priv.hex`, encrypts it to `*.key` and deletes the plain file. |
+| `pubkey --key <app.key>` | Prints the public key from the private key. |
+| `machine-id --product <product>` or `--key <app.key>` | This computer's machine ID for that product (same as the app shows). |
+
+Passwords are asked on the terminal (hidden). Scripts: `TCXLICENSE_PASSWORD`, and
+`TCXLICENSE_NEW_PASSWORD` for `passwd`. Without a terminal and without the variable, the
+tool exits with an error instead of waiting.
 
 ## Machine ID
 
