@@ -154,7 +154,7 @@ names were stored is refused; make a new key pair.
 
 ```
 license-keygen verify --pub ~/keys/myApp/myApp.pub.hex --license license.lic
-license-keygen machine-id --salt myApp      # this computer's ID, for testing
+license-keygen machine-id --product myApp   # this computer's ID for myApp, for testing
 ```
 
 The customer either places `license.lic` in the app's user data folder or pastes the

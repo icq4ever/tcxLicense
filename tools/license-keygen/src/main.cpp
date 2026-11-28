@@ -9,7 +9,7 @@
 //   license-keygen verify     --pub <hex | app.pub.hex> --license <file | key>
 //   license-keygen passwd     --key <app.key>     set or change the password
 //   license-keygen pubkey     --key <app.key>     print the public key
-//   license-keygen machine-id --salt <app>
+//   license-keygen machine-id --product <product> | --key <app.key>
 //
 // Private keys are stored encrypted with a password (Argon2id +
 // XChaCha20-Poly1305, see tcxLicenseKeyFile.h). The password is asked for on
@@ -65,7 +65,7 @@ int usage() {
         "  license-keygen verify     --pub <hex|app.pub.hex> --license <file|key>\n"
         "  license-keygen passwd     --key <app.key>\n"
         "  license-keygen pubkey     --key <app.key>\n"
-        "  license-keygen machine-id --salt <app>\n"
+        "  license-keygen machine-id --product <product> | --key <app.key>\n"
         "\n"
         "keypair: --name is the file name, and also the product unless --product is given.\n"
         "The product is what the app passes to setProduct(); it is stored in the key\n"
@@ -418,8 +418,13 @@ int cmdPubkey(std::map<std::string, std::string>& a) {
 }
 
 int cmdMachineId(std::map<std::string, std::string>& a) {
-    if (!a.count("salt")) return usage();
-    const std::string id = computeMachineId(a["salt"]);
+    // The machine ID depends on the product (tcx::License uses it as the salt).
+    std::string product;
+    if (a.count("product"))  product = a["product"];
+    else if (a.count("key")) product = readKeyFileProduct(a["key"]);
+    else return usage();
+    if (product.empty()) { std::cerr << "no product name\n"; return 1; }
+    const std::string id = computeMachineId(product);
     if (id.empty()) { std::cerr << "no usable hardware ID on this machine\n"; return 1; }
     std::cout << id << "\n";
     std::cerr << "sources:";
