@@ -1,0 +1,19 @@
+# Build output
+build/
+build-*/
+bin/
+out/
+CMakePresets.json
+CMakeUserPresets.json
+compile_commands.json
+.vscode/
+*.vcxproj*
+*.sln
+
+# Signing keys: a private key must never be committed.
+# example-license/keys/ is the only exception: public test material.
+*.priv.hex
+*.pub.hex
+keys/
+!example-license/keys/
+!example-license/keys/*.hex

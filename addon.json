@@ -1,0 +1,13 @@
+{
+  "description": "Offline license verification for TrussC apps (Ed25519, machine-bound, feature flags)",
+  "author": "icq4ever <icq4ever@gmail.com>",
+  "license": "MIT",
+  "category": "utilities",
+  "keywords": [
+    "license",
+    "licensing",
+    "ed25519",
+    "machine-id",
+    "feature-flags"
+  ]
+}
