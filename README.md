@@ -233,4 +233,6 @@ example-license/            demo app (G issues a demo license with the example k
 
 ## License
 
-MIT. Monocypher: BSD-2-Clause / CC0-1.0. See `LICENSES.md`.
+MIT — see [LICENSES.md](LICENSES.md) for the addon and the bundled Monocypher
+license (BSD-2-Clause / CC0-1.0, full text in
+[libs/monocypher/LICENCE.md](libs/monocypher/LICENCE.md)).
