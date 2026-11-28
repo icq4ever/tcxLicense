@@ -28,6 +28,25 @@ A key looks like `TCXL1.<base64 payload>.<base64 signature>`. The payload is JSO
 product, licensee, binding (`{"type":"machine","id":"A3F9-..."}`), features,
 issued, expires (`YYYY-MM-DD` or empty), note. See `src/tcxLicenseKey.h`.
 
+## Names: product vs. file name
+
+One string has to match between issuing and the app: the **product**. Everything else
+is free.
+
+| Name | Set where | Must match | Used for |
+|---|---|---|---|
+| **product** | `keypair --name` (or `--product` to differ from the file name) | **the app's `setProduct()`** | checked against every license; mixed into the machine ID |
+| file name | `keypair --name` | nothing | `myApp.key`, `myApp.pub.hex` |
+| executable / window title | your app | nothing | not used |
+
+- The product is chosen **once**, when the key pair is made, and stored in the key file.
+  `issue` reads it from there and has no `--product` option.
+- **Never change it** after shipping: the machine ID is derived from it, so every
+  customer's ID would change and their licenses would stop matching.
+- Usually the file name and the product are the same (`--name myApp`). Give `--product`
+  only when you want a different file name, e.g. a second key file for the same product
+  (`--name myApp-2026 --product myApp`).
+
 ## 1. Make a key pair (once per app)
 
 Build the tool in `tools/license-keygen/` (`trusscli update && trusscli build`), then:
@@ -36,10 +55,17 @@ Build the tool in `tools/license-keygen/` (`trusscli update && trusscli build`),
 license-keygen keypair --out ~/keys/myApp --name myApp
 ```
 
-`--name` is the **product name**, chosen once: the app passes the same string to
-`setProduct()`, and it is mixed into every customer's machine ID, so changing it later
-breaks existing licenses. It is stored in the key file (`# product: myApp`), and the
-tool prints the two lines to paste into the app:
+`--name` names the files (`myApp.key`, `myApp.pub.hex`) and is also the **product
+name**, unless you give a different one with `--product`:
+
+```
+license-keygen keypair --out ~/keys --name myApp-2026 --product myApp
+```
+
+The product is chosen once: the app passes the same string to `setProduct()`, and it is
+mixed into every customer's machine ID, so changing it later breaks existing licenses.
+It is stored in the key file (`# product: myApp`), `issue` always reads it from there,
+and the tool prints the two lines to paste into the app:
 
 ```cpp
 license.setProduct("myApp");
@@ -86,7 +112,7 @@ Add `tcxLicense` to `addons.make`.
 tcx::License license;
 
 void tcApp::setup() {
-    license.setProduct("myApp");                 // must match --product
+    license.setProduct("myApp");                 // the product of the key pair
     license.setPublicKey("9f2c...64 hex...");
     license.setGracePeriod(5 * 60);              // seconds (default 300)
     license.load();   // getUserDataPath("license.lic"), then getDataPath("license.lic")
@@ -122,11 +148,11 @@ license-keygen issue --key ~/keys/myApp/myApp.key \
     --features export,pro --expires 2027-12-31 --out license.lic
 ```
 
-The product comes from the key file. `--product` is only needed for a key file made
-before product names were stored, and is refused if it differs from the stored name.
+`issue` has no `--product`: the product always comes from the key file, so a license
+cannot be issued for a name the app does not check. A key file made before product
+names were stored is refused; make a new key pair.
 
 ```
-
 license-keygen verify --pub ~/keys/myApp/myApp.pub.hex --license license.lic
 license-keygen machine-id --salt myApp      # this computer's ID, for testing
 ```
